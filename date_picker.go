@@ -295,6 +295,16 @@ type DateTimePicker struct {
 	updateSelects func(time.Time)
 	strings       *dateTimePickerStrings
 	OnActioned    func(bool)
+	// when is the single source of truth for the value this picker reports
+	// on Accept. NewDatePicker's day/month/year handlers and
+	// NewDateTimePicker's hour/minute handlers all read/write through this
+	// same field instead of each keeping their own shadowed copy — the
+	// latter used to be the bug (feedback del usuario, 2026-07-23):
+	// NewDateTimePicker passed `when` by value into NewDatePicker, which
+	// then tracked its own separate local closure variable, so hour/minute
+	// edits (made against NewDateTimePicker's own copy) never reached what
+	// OnActioned actually submitted — the time picker silently did nothing.
+	when time.Time
 }
 
 func (dtp *DateTimePicker) CreateRenderer() fyne.WidgetRenderer {
@@ -336,14 +346,15 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 	dtp := &DateTimePicker{}
 	dtp.ExtendBaseWidget(dtp)
 	dtp.initStrings()
+	dtp.when = when
 	dtp.OnActioned = func(ok bool) {
-		fn(when, ok)
+		fn(dtp.when, ok)
 	}
 
 	grid := container.New(layout.NewGridLayoutWithColumns(7))
 
 	updateWhen := func(t time.Time) {
-		when = t
+		dtp.when = t
 	}
 
 	monthSelect := widget.NewSelect(dtp.strings.months, func(selected string) {
@@ -352,20 +363,20 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 			return
 		}
 
-		when = timeJumpYearMonth(when, when.Year(), i)
+		dtp.when = timeJumpYearMonth(dtp.when, dtp.when.Year(), i)
 
-		updateGrid(grid, when, weekStart, updateWhen, dtp.updateSelects, dtp.strings)
+		updateGrid(grid, dtp.when, weekStart, updateWhen, dtp.updateSelects, dtp.strings)
 	})
-	monthSelect.Selected = dtp.strings.months[when.Month()-1]
+	monthSelect.Selected = dtp.strings.months[dtp.when.Month()-1]
 
 	years := []string{}
 	// inverted years, most recent on top for easy selection; still just
 	// suggestions now — typing any 4-digit year directly also works.
-	for n := when.Year() + 10; n >= when.Year()-100; n-- {
+	for n := dtp.when.Year() + 10; n >= dtp.when.Year()-100; n-- {
 		years = append(years, fmt.Sprintf("%d", n))
 	}
 	yearEntry := newYearComboEntry(years, func() string {
-		return fmt.Sprintf("%d", when.Year())
+		return fmt.Sprintf("%d", dtp.when.Year())
 	})
 	yearEntry.OnChanged = func(selected string) {
 		// More than 4 digits can only be a typo (or a pasted value) — cut it
@@ -382,11 +393,11 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 			return
 		}
 
-		when = timeJumpYearMonth(when, year, int(when.Month()))
+		dtp.when = timeJumpYearMonth(dtp.when, year, int(dtp.when.Month()))
 
-		updateGrid(grid, when, weekStart, updateWhen, dtp.updateSelects, dtp.strings)
+		updateGrid(grid, dtp.when, weekStart, updateWhen, dtp.updateSelects, dtp.strings)
 	}
-	yearEntry.SetText(fmt.Sprintf("%d", when.Year()))
+	yearEntry.SetText(fmt.Sprintf("%d", dtp.when.Year()))
 
 	dtp.updateSelects = func(t time.Time) {
 		// directly assign instead of setter methods to avoid multiple updates
@@ -398,15 +409,15 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 	}
 
 	prevMonthButton := widget.NewButtonWithIcon("", theme.NavigateBackIcon(), func() {
-		when = timeJumpMonth(when, -1)
+		dtp.when = timeJumpMonth(dtp.when, -1)
 
-		dtp.updateSelects(when)
+		dtp.updateSelects(dtp.when)
 	})
 
 	nextMonthButton := widget.NewButtonWithIcon("", theme.NavigateNextIcon(), func() {
-		when = timeJumpMonth(when, 1)
+		dtp.when = timeJumpMonth(dtp.when, 1)
 
-		dtp.updateSelects(when)
+		dtp.updateSelects(dtp.when)
 	})
 
 	// Shift some width from the month dropdown to the year field: month
@@ -432,7 +443,7 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 		),
 	)
 
-	updateGrid(grid, when, weekStart, updateWhen, dtp.updateSelects, dtp.strings)
+	updateGrid(grid, dtp.when, weekStart, updateWhen, dtp.updateSelects, dtp.strings)
 
 	dtp.container = container.New(
 		layout.NewBorderLayout(top, nil, nil, nil),
@@ -461,16 +472,16 @@ func NewDateTimePicker(when time.Time, weekStart time.Weekday, fn func(time.Time
 	controlButtons := container.New(
 		layout.NewHBoxLayout(),
 		widget.NewButton("Now", func() {
-			when = time.Now()
+			dtp.when = time.Now()
 
-			hourInput.SetText(when.Format("15"))
-			minuteInput.SetText(when.Format("04"))
+			hourInput.SetText(dtp.when.Format("15"))
+			minuteInput.SetText(dtp.when.Format("04"))
 
-			dtp.updateSelects(when)
+			dtp.updateSelects(dtp.when)
 		}),
 	)
 
-	hourInput.SetText(when.Format("15"))
+	hourInput.SetText(dtp.when.Format("15"))
 	hourInput.OnChanged = func(str string) {
 		t, err := time.Parse("15", str)
 		if err != nil {
@@ -478,19 +489,19 @@ func NewDateTimePicker(when time.Time, weekStart time.Weekday, fn func(time.Time
 			return
 		}
 
-		when = time.Date(
-			when.Year(),
-			when.Month(),
-			when.Day(),
+		dtp.when = time.Date(
+			dtp.when.Year(),
+			dtp.when.Month(),
+			dtp.when.Day(),
 			t.Hour(),
-			when.Minute(),
+			dtp.when.Minute(),
 			0,
 			0,
-			when.Location(),
+			dtp.when.Location(),
 		)
 	}
 
-	minuteInput.SetText(when.Format("04"))
+	minuteInput.SetText(dtp.when.Format("04"))
 	minuteInput.OnChanged = func(str string) {
 		i, err := strconv.ParseInt(str, 10, 64)
 		if err != nil {
@@ -501,15 +512,15 @@ func NewDateTimePicker(when time.Time, weekStart time.Weekday, fn func(time.Time
 			fyne.LogError("minute value out of range", err)
 			return
 		}
-		when = time.Date(
-			when.Year(),
-			when.Month(),
-			when.Day(),
-			when.Hour(),
+		dtp.when = time.Date(
+			dtp.when.Year(),
+			dtp.when.Month(),
+			dtp.when.Day(),
+			dtp.when.Hour(),
 			int(i),
 			0,
 			0,
-			when.Location(),
+			dtp.when.Location(),
 		)
 	}
 
