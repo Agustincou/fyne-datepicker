@@ -81,6 +81,24 @@ func timeJumpYearMonth(when time.Time, year int, month int) time.Time {
 	)
 }
 
+// parseYearInput parses a manually typed year for the calendar's year field.
+// It only accepts exactly 4 numeric digits, so partial input while the user
+// is still typing (e.g. "2", "20", "202") is silently ignored instead of
+// jumping the calendar to a nonsensical year — the calendar only jumps once
+// a full 4-digit year has been entered.
+func parseYearInput(s string) (int, bool) {
+	if len(s) != 4 {
+		return 0, false
+	}
+
+	year, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, false
+	}
+
+	return year, true
+}
+
 // weeks start on Monday, why is it otherwise called "the weekend"?!
 func adjustWeekday(d time.Weekday, weekStart time.Weekday) int {
 	if weekStart == 0 {
