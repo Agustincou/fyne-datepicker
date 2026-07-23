@@ -361,6 +361,14 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 		dtp.updateSelects(when)
 	})
 
+	// Shift some width from the month dropdown to the year field: month
+	// names are long enough on their own, while the year combo needs more
+	// room to comfortably show a typed 4-digit year plus its dropdown arrow
+	// (feedback del usuario tras el fork de manual year entry).
+	const monthYearWidthShift float32 = 20
+	monthWidth := monthSelect.MinSize().Width - monthYearWidthShift
+	yearWidth := yearEntry.MinSize().Width + monthYearWidthShift
+
 	top := container.New(
 		// previous and next button left and right
 		layout.NewBorderLayout(nil, nil, prevMonthButton, nextMonthButton),
@@ -370,8 +378,8 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 		container.New(
 			layout.NewHBoxLayout(),
 			layout.NewSpacer(),
-			monthSelect,
-			yearEntry,
+			container.NewGridWrap(fyne.NewSize(monthWidth, monthSelect.MinSize().Height), monthSelect),
+			container.NewGridWrap(fyne.NewSize(yearWidth, yearEntry.MinSize().Height), yearEntry),
 			layout.NewSpacer(),
 		),
 	)
