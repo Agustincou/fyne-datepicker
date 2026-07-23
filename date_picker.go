@@ -99,6 +99,52 @@ func parseYearInput(s string) (int, bool) {
 	return year, true
 }
 
+// parseHourInput parses a manually typed 24-hour hour. It accepts 1 or 2
+// numeric digits — "1" and "01" are both a perfectly valid 1 AM, so
+// demanding the padded form would reject input the user is right to expect
+// to work (feedback del usuario, 2026-07-23) — and rejects anything outside
+// the 0-23 range, so a typo like "66" is never silently reinterpreted (e.g.
+// via time.Parse's own leniency) as some other hour.
+//
+// Unlike the year, a short value here is unambiguous: "1" can only mean 1,
+// whereas a 2-digit year like "99" could plausibly mean 1999, 2099, or the
+// year 99, which is why parseYearInput stays strict about its 4 digits.
+func parseHourInput(s string) (int, bool) {
+	return parseBoundedNumber(s, 0, 23)
+}
+
+// parseMinuteInput parses a manually typed minute: 1 or 2 numeric digits in
+// the 0-59 range, same rationale as parseHourInput.
+func parseMinuteInput(s string) (int, bool) {
+	return parseBoundedNumber(s, 0, 59)
+}
+
+// parseBoundedNumber accepts a 1- or 2-digit numeric string within
+// [min, max]. Digits are checked explicitly because strconv.Atoi would also
+// accept forms this field must not take, such as a leading "+"/"-".
+func parseBoundedNumber(s string, min, max int) (int, bool) {
+	if len(s) < 1 || len(s) > 2 {
+		return 0, false
+	}
+
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+
+	value, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, false
+	}
+
+	if value < min || value > max {
+		return 0, false
+	}
+
+	return value, true
+}
+
 // weeks start on Monday, why is it otherwise called "the weekend"?!
 func adjustWeekday(d time.Weekday, weekStart time.Weekday) int {
 	if weekStart == 0 {
@@ -231,48 +277,34 @@ type selectEntry struct {
 	widget.SelectEntry
 }
 
-func newSelectEntry(options []string) *selectEntry {
-	e := &selectEntry{}
-	e.ExtendBaseWidget(e)
-	e.SetOptions(options)
-	return e
-}
-
-// yearComboEntry adds year-specific guardrails on top of selectEntry: a
-// Validator that flags (red outline, via Fyne's own validation display —
-// Entry.validate() runs on every keystroke regardless of
-// AlwaysShowValidationError, which only controls whether the indicator shows
-// before the field has been touched) any content that isn't yet a valid
-// 4-digit year, and a revert-on-blur that snaps the text back to the last
-// valid year if focus is lost while the field is incomplete or malformed —
-// so a stray/partial edit can never silently diverge from what the calendar
-// is actually showing (feedback del usuario, 2026-07-23).
-type yearComboEntry struct {
+// boundedComboEntry adds guardrails on top of selectEntry for a field whose
+// only legal values are known ahead of time (year, hour, minute): a
+// Validator that flags — with Fyne's own red-outline validation display —
+// any content that `valid` rejects, so a stray/partial edit (a 3-digit
+// year, an hour of "66", a minute of "78") is never silently reinterpreted
+// as some other value. The invalid state is deliberately left standing
+// rather than auto-corrected: DateTimePicker surfaces it through
+// fyne.Validatable so the surrounding form dialog can keep its confirm
+// button disabled until the user fixes it or cancels (feedback del
+// usuario, 2026-07-23).
+type boundedComboEntry struct {
 	selectEntry
-	currentYear func() string
+	valid func(string) bool
 }
 
-func newYearComboEntry(options []string, currentYear func() string) *yearComboEntry {
-	e := &yearComboEntry{currentYear: currentYear}
+func newBoundedComboEntry(options []string, valid func(string) bool) *boundedComboEntry {
+	e := &boundedComboEntry{valid: valid}
 	e.ExtendBaseWidget(e)
 	e.SetOptions(options)
 	e.Validator = func(s string) error {
-		if _, ok := parseYearInput(s); !ok {
-			return fmt.Errorf("el año debe tener exactamente 4 dígitos")
+		if !valid(s) {
+			return fmt.Errorf("valor inválido")
 		}
 
 		return nil
 	}
 
 	return e
-}
-
-func (e *yearComboEntry) FocusLost() {
-	e.selectEntry.FocusLost()
-
-	if _, ok := parseYearInput(e.Text); !ok {
-		e.SetText(e.currentYear())
-	}
 }
 
 func (e *selectEntry) MinSize() fyne.Size {
@@ -305,10 +337,60 @@ type DateTimePicker struct {
 	// edits (made against NewDateTimePicker's own copy) never reached what
 	// OnActioned actually submitted — the time picker silently did nothing.
 	when time.Time
+	// boundedEntries are the free-text fields (year, and hour/minute when
+	// built via NewDateTimePicker) whose combined validity this widget
+	// reports through fyne.Validatable.
+	boundedEntries      []*boundedComboEntry
+	onValidationChanged func(error)
 }
+
+var _ fyne.Validatable = (*DateTimePicker)(nil)
 
 func (dtp *DateTimePicker) CreateRenderer() fyne.WidgetRenderer {
 	return widget.NewSimpleRenderer(dtp.container)
+}
+
+// Validate reports the first invalid free-text field, so a containing
+// widget.Form (and therefore a form dialog) can keep its confirm button
+// disabled while the year/hour/minute inputs hold a value that would
+// otherwise be silently discarded.
+func (dtp *DateTimePicker) Validate() error {
+	// Checks entry.valid(entry.Text) rather than calling entry.Validate():
+	// the latter sets the entry's validation error, which fires the
+	// SetOnValidationChanged hook trackValidation installed, which calls
+	// back into this method — unbounded recursion. Reading the state is
+	// enough here; the entries keep painting their own red outline through
+	// their Validator on every keystroke.
+	for _, entry := range dtp.boundedEntries {
+		if !entry.valid(entry.Text) {
+			return fmt.Errorf("valor inválido")
+		}
+	}
+
+	return nil
+}
+
+// SetOnValidationChanged is called by a parent widget.Form to hook into this
+// widget's validation state.
+func (dtp *DateTimePicker) SetOnValidationChanged(callback func(error)) {
+	dtp.onValidationChanged = callback
+
+	if callback != nil {
+		callback(dtp.Validate())
+	}
+}
+
+// trackValidation registers an entry as part of this picker's validation
+// state, forwarding its per-keystroke changes up to whatever parent hooked
+// into SetOnValidationChanged.
+func (dtp *DateTimePicker) trackValidation(entry *boundedComboEntry) {
+	dtp.boundedEntries = append(dtp.boundedEntries, entry)
+
+	entry.SetOnValidationChanged(func(error) {
+		if dtp.onValidationChanged != nil {
+			dtp.onValidationChanged(dtp.Validate())
+		}
+	})
 }
 
 func (dtp *DateTimePicker) initStrings() {
@@ -375,9 +457,12 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 	for n := dtp.when.Year() + 10; n >= dtp.when.Year()-100; n-- {
 		years = append(years, fmt.Sprintf("%d", n))
 	}
-	yearEntry := newYearComboEntry(years, func() string {
-		return fmt.Sprintf("%d", dtp.when.Year())
+	yearEntry := newBoundedComboEntry(years, func(s string) bool {
+		_, ok := parseYearInput(s)
+
+		return ok
 	})
+	dtp.trackValidation(yearEntry)
 	yearEntry.OnChanged = func(selected string) {
 		// More than 4 digits can only be a typo (or a pasted value) — cut it
 		// back to what was typed first instead of leaving it dangling as
@@ -461,13 +546,23 @@ func NewDateTimePicker(when time.Time, weekStart time.Weekday, fn func(time.Time
 	for n := 0; n <= 23; n++ {
 		hours = append(hours, fmt.Sprintf("%02d", n))
 	}
-	hourInput := newSelectEntry(hours)
+	hourInput := newBoundedComboEntry(hours, func(s string) bool {
+		_, ok := parseHourInput(s)
+
+		return ok
+	})
+	dtp.trackValidation(hourInput)
 
 	minutes := []string{}
 	for n := 0; n <= 59; n++ {
 		minutes = append(minutes, fmt.Sprintf("%02d", n))
 	}
-	minuteInput := newSelectEntry(minutes)
+	minuteInput := newBoundedComboEntry(minutes, func(s string) bool {
+		_, ok := parseMinuteInput(s)
+
+		return ok
+	})
+	dtp.trackValidation(minuteInput)
 
 	controlButtons := container.New(
 		layout.NewHBoxLayout(),
@@ -483,9 +578,17 @@ func NewDateTimePicker(when time.Time, weekStart time.Weekday, fn func(time.Time
 
 	hourInput.SetText(dtp.when.Format("15"))
 	hourInput.OnChanged = func(str string) {
-		t, err := time.Parse("15", str)
-		if err != nil {
-			fyne.LogError("invalid hour", err)
+		// A typo like "66" must never be reinterpreted as some other valid
+		// hour (e.g. via time.Parse's own leniency) — cut it back to what
+		// was typed first instead, same guard as the year field.
+		if len(str) > 2 {
+			hourInput.SetText(str[:2])
+
+			return
+		}
+
+		hour, ok := parseHourInput(str)
+		if !ok {
 			return
 		}
 
@@ -493,7 +596,7 @@ func NewDateTimePicker(when time.Time, weekStart time.Weekday, fn func(time.Time
 			dtp.when.Year(),
 			dtp.when.Month(),
 			dtp.when.Day(),
-			t.Hour(),
+			hour,
 			dtp.when.Minute(),
 			0,
 			0,
@@ -503,21 +606,23 @@ func NewDateTimePicker(when time.Time, weekStart time.Weekday, fn func(time.Time
 
 	minuteInput.SetText(dtp.when.Format("04"))
 	minuteInput.OnChanged = func(str string) {
-		i, err := strconv.ParseInt(str, 10, 64)
-		if err != nil {
-			fyne.LogError("failed to parse minte value", err)
+		if len(str) > 2 {
+			minuteInput.SetText(str[:2])
+
 			return
 		}
-		if i < 0 || i > 59 {
-			fyne.LogError("minute value out of range", err)
+
+		minute, ok := parseMinuteInput(str)
+		if !ok {
 			return
 		}
+
 		dtp.when = time.Date(
 			dtp.when.Year(),
 			dtp.when.Month(),
 			dtp.when.Day(),
 			dtp.when.Hour(),
-			int(i),
+			minute,
 			0,
 			0,
 			dtp.when.Location(),

@@ -38,10 +38,14 @@ func TestParseYearInput(t *testing.T) {
 	}
 }
 
-func TestYearComboEntryValidator(t *testing.T) {
+func TestBoundedComboEntryValidator(t *testing.T) {
 	test.NewApp()
 
-	entry := newYearComboEntry([]string{"2026"}, func() string { return "2026" })
+	entry := newBoundedComboEntry([]string{"2026"}, func(s string) bool {
+		_, ok := parseYearInput(s)
+
+		return ok
+	})
 
 	entry.SetText("2026")
 	if err := entry.Validate(); err != nil {
@@ -54,29 +58,77 @@ func TestYearComboEntryValidator(t *testing.T) {
 	}
 }
 
-func TestYearComboEntryFocusLostRevertsInvalidInput(t *testing.T) {
+// TestDateTimePickerValidateReflectsFieldState checks the fyne.Validatable
+// contract the surrounding form dialog relies on to keep its confirm button
+// disabled: an invalid year/hour/minute must surface as an error from the
+// picker itself, and clear once corrected.
+func TestDateTimePickerValidateReflectsFieldState(t *testing.T) {
 	test.NewApp()
 
-	entry := newYearComboEntry([]string{"2026"}, func() string { return "2026" })
+	initial := time.Date(2026, time.July, 23, 10, 20, 0, 0, time.UTC)
+	dtp := NewDateTimePicker(initial, time.Monday, func(time.Time, bool) {})
 
-	entry.SetText("202")
-	entry.FocusLost()
+	if err := dtp.Validate(); err != nil {
+		t.Fatalf("Validate() on a freshly built picker = %v, want nil", err)
+	}
 
-	if entry.Text != "2026" {
-		t.Fatalf("after FocusLost() with incomplete input, Text = %q, want %q (reverted)", entry.Text, "2026")
+	hourInput, minuteInput := findTimeInputs(t, dtp)
+
+	hourInput.SetText("66")
+	if err := dtp.Validate(); err == nil {
+		t.Fatalf("Validate() with an out-of-range hour = nil, want an error")
+	}
+
+	hourInput.SetText("14")
+	if err := dtp.Validate(); err != nil {
+		t.Fatalf("Validate() after correcting the hour = %v, want nil", err)
+	}
+
+	minuteInput.SetText("78")
+	if err := dtp.Validate(); err == nil {
+		t.Fatalf("Validate() with an out-of-range minute = nil, want an error")
+	}
+
+	minuteInput.SetText("35")
+	if err := dtp.Validate(); err != nil {
+		t.Fatalf("Validate() after correcting the minute = %v, want nil", err)
 	}
 }
 
-func TestYearComboEntryFocusLostKeepsValidInput(t *testing.T) {
+// TestDateTimePickerNotifiesValidationChanges verifies the picker forwards
+// per-keystroke validation changes to the parent that registered via
+// SetOnValidationChanged — this is what actually toggles the dialog's
+// confirm button as the user types.
+func TestDateTimePickerNotifiesValidationChanges(t *testing.T) {
 	test.NewApp()
 
-	entry := newYearComboEntry([]string{"2026"}, func() string { return "2026" })
+	initial := time.Date(2026, time.July, 23, 10, 20, 0, 0, time.UTC)
+	dtp := NewDateTimePicker(initial, time.Monday, func(time.Time, bool) {})
 
-	entry.SetText("1998")
-	entry.FocusLost()
+	var lastErr error
+	var notified bool
+	dtp.SetOnValidationChanged(func(err error) {
+		lastErr = err
+		notified = true
+	})
 
-	if entry.Text != "1998" {
-		t.Fatalf("after FocusLost() with a valid year, Text = %q, want %q (unchanged)", entry.Text, "1998")
+	if !notified {
+		t.Fatalf("SetOnValidationChanged did not report the initial state")
+	}
+	if lastErr != nil {
+		t.Fatalf("initial reported validation = %v, want nil", lastErr)
+	}
+
+	hourInput, _ := findTimeInputs(t, dtp)
+
+	hourInput.SetText("66")
+	if lastErr == nil {
+		t.Fatalf("after typing an invalid hour, reported validation = nil, want an error")
+	}
+
+	hourInput.SetText("14")
+	if lastErr != nil {
+		t.Fatalf("after correcting the hour, reported validation = %v, want nil", lastErr)
 	}
 }
 
@@ -115,7 +167,7 @@ func TestNewDateTimePickerHourAndMinutePropagateOnAccept(t *testing.T) {
 	}
 }
 
-func findTimeInputs(t *testing.T, dtp *DateTimePicker) (hourInput, minuteInput *selectEntry) {
+func findTimeInputs(t *testing.T, dtp *DateTimePicker) (hourInput, minuteInput *boundedComboEntry) {
 	t.Helper()
 
 	bottom, ok := dtp.container.Objects[2].(*fyne.Container)
@@ -133,15 +185,155 @@ func findTimeInputs(t *testing.T, dtp *DateTimePicker) (hourInput, minuteInput *
 		t.Fatalf("form.Items[0].Widget is not a *fyne.Container")
 	}
 
-	hourInput, ok = timeRow.Objects[0].(*selectEntry)
+	hourInput, ok = timeRow.Objects[0].(*boundedComboEntry)
 	if !ok {
-		t.Fatalf("timeRow.Objects[0] is not a *selectEntry")
+		t.Fatalf("timeRow.Objects[0] is not a *boundedComboEntry")
 	}
 
-	minuteInput, ok = timeRow.Objects[2].(*selectEntry)
+	minuteInput, ok = timeRow.Objects[2].(*boundedComboEntry)
 	if !ok {
-		t.Fatalf("timeRow.Objects[2] is not a *selectEntry")
+		t.Fatalf("timeRow.Objects[2] is not a *boundedComboEntry")
 	}
 
 	return hourInput, minuteInput
+}
+
+func TestParseHourInput(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		wantHour int
+		wantOK   bool
+	}{
+		{"valid hour", "14", 14, true},
+		{"midnight", "00", 0, true},
+		{"last valid hour", "23", 23, true},
+		{"single digit is valid", "1", 1, true},
+		{"single zero is valid", "0", 0, true},
+		{"single digit nine", "9", 9, true},
+		{"out of range", "66", 0, false},
+		{"just past the range", "24", 0, false},
+		{"empty string", "", 0, false},
+		{"three digits is rejected", "123", 0, false},
+		{"non-numeric text", "ab", 0, false},
+		{"signed value is rejected", "+1", 0, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hour, ok := parseHourInput(tc.input)
+			if ok != tc.wantOK {
+				t.Fatalf("parseHourInput(%q) ok = %v, want %v", tc.input, ok, tc.wantOK)
+			}
+			if ok && hour != tc.wantHour {
+				t.Fatalf("parseHourInput(%q) hour = %d, want %d", tc.input, hour, tc.wantHour)
+			}
+		})
+	}
+}
+
+func TestParseMinuteInput(t *testing.T) {
+	cases := []struct {
+		name       string
+		input      string
+		wantMinute int
+		wantOK     bool
+	}{
+		{"valid minute", "35", 35, true},
+		{"zero", "00", 0, true},
+		{"last valid minute", "59", 59, true},
+		{"single digit is valid", "5", 5, true},
+		{"single zero is valid", "0", 0, true},
+		{"out of range", "78", 0, false},
+		{"just past the range", "60", 0, false},
+		{"empty string", "", 0, false},
+		{"three digits is rejected", "123", 0, false},
+		{"non-numeric text", "ab", 0, false},
+		{"signed value is rejected", "-5", 0, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			minute, ok := parseMinuteInput(tc.input)
+			if ok != tc.wantOK {
+				t.Fatalf("parseMinuteInput(%q) ok = %v, want %v", tc.input, ok, tc.wantOK)
+			}
+			if ok && minute != tc.wantMinute {
+				t.Fatalf("parseMinuteInput(%q) minute = %d, want %d", tc.input, minute, tc.wantMinute)
+			}
+		})
+	}
+}
+
+// TestNewDateTimePickerAcceptsUnpaddedHourAndMinute covers the user's
+// report (2026-07-23) that typing "1" into the hour field was flagged
+// invalid: an unpadded hour/minute is legitimate input and must be accepted
+// and committed, without forcing the user to type the "01" form.
+func TestNewDateTimePickerAcceptsUnpaddedHourAndMinute(t *testing.T) {
+	test.NewApp()
+
+	initial := time.Date(2026, time.July, 23, 10, 20, 0, 0, time.UTC)
+
+	var captured time.Time
+	dtp := NewDateTimePicker(initial, time.Monday, func(t time.Time, ok bool) {
+		captured = t
+	})
+
+	hourInput, minuteInput := findTimeInputs(t, dtp)
+
+	hourInput.SetText("1")
+	minuteInput.SetText("5")
+
+	if err := hourInput.Validate(); err != nil {
+		t.Fatalf("hourInput.Validate() with \"1\" = %v, want nil", err)
+	}
+	if err := minuteInput.Validate(); err != nil {
+		t.Fatalf("minuteInput.Validate() with \"5\" = %v, want nil", err)
+	}
+	if err := dtp.Validate(); err != nil {
+		t.Fatalf("dtp.Validate() with unpadded time = %v, want nil", err)
+	}
+
+	dtp.OnActioned(true)
+
+	if captured.Hour() != 1 || captured.Minute() != 5 {
+		t.Fatalf("captured time = %s, want hour=1 minute=5", captured.Format("15:04"))
+	}
+}
+
+// TestNewDateTimePickerRejectsOutOfRangeHourAndMinute guards against the
+// exact bug reported by the user (2026-07-23): typing an hour of "66" or a
+// minute of "78" must not be silently reinterpreted as some other valid
+// value (previously "66" -> 06, "78" -> 8) — it must be rejected, leaving
+// the committed time unchanged, and the field visually flagged invalid.
+func TestNewDateTimePickerRejectsOutOfRangeHourAndMinute(t *testing.T) {
+	test.NewApp()
+
+	initial := time.Date(2026, time.July, 23, 10, 20, 0, 0, time.UTC)
+
+	var captured time.Time
+	dtp := NewDateTimePicker(initial, time.Monday, func(t time.Time, ok bool) {
+		captured = t
+	})
+
+	hourInput, minuteInput := findTimeInputs(t, dtp)
+
+	hourInput.SetText("66")
+	minuteInput.SetText("78")
+
+	if err := hourInput.Validate(); err == nil {
+		t.Fatalf("hourInput.Validate() with \"66\" = nil, want an error")
+	}
+	if err := minuteInput.Validate(); err == nil {
+		t.Fatalf("minuteInput.Validate() with \"78\" = nil, want an error")
+	}
+
+	dtp.OnActioned(true)
+
+	if captured.Hour() != 10 || captured.Minute() != 20 {
+		t.Fatalf(
+			"captured time = %s, want the unchanged initial hour=10 minute=20",
+			captured.Format("15:04"),
+		)
+	}
 }
