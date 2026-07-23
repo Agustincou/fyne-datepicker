@@ -322,28 +322,29 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 	monthSelect.Selected = dtp.strings.months[when.Month()-1]
 
 	years := []string{}
-	// inverted years, most recent on top for easy selection
+	// inverted years, most recent on top for easy selection; still just
+	// suggestions now — typing any 4-digit year directly also works.
 	for n := when.Year() + 10; n >= when.Year()-100; n-- {
 		years = append(years, fmt.Sprintf("%d", n))
 	}
-	yearSelect := widget.NewSelect(years, func(selected string) {
-		i, err := strconv.ParseInt(selected, 10, 64)
-		if err != nil {
+	yearEntry := newSelectEntry(years)
+	yearEntry.OnChanged = func(selected string) {
+		year, ok := parseYearInput(selected)
+		if !ok {
 			return
 		}
 
-		when = timeJumpYearMonth(when, int(i), int(when.Month()))
+		when = timeJumpYearMonth(when, year, int(when.Month()))
 
 		updateGrid(grid, when, weekStart, updateWhen, dtp.updateSelects, dtp.strings)
-	})
-	yearSelect.Selected = fmt.Sprintf("%d", when.Year())
+	}
+	yearEntry.SetText(fmt.Sprintf("%d", when.Year()))
 
 	dtp.updateSelects = func(t time.Time) {
 		// directly assign instead of setter methods to avoid multiple updates
 		monthSelect.Selected = t.Month().String()
 		monthSelect.Refresh()
-		yearSelect.Selected = fmt.Sprintf("%d", t.Year())
-		yearSelect.Refresh()
+		yearEntry.SetText(fmt.Sprintf("%d", t.Year()))
 
 		updateGrid(grid, t, weekStart, updateWhen, dtp.updateSelects, dtp.strings)
 	}
@@ -370,7 +371,7 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 			layout.NewHBoxLayout(),
 			layout.NewSpacer(),
 			monthSelect,
-			yearSelect,
+			yearEntry,
 			layout.NewSpacer(),
 		),
 	)
