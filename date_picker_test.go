@@ -1,6 +1,10 @@
 package datepicker
 
-import "testing"
+import (
+	"testing"
+
+	"fyne.io/fyne/v2/test"
+)
 
 func TestParseYearInput(t *testing.T) {
 	cases := []struct {
@@ -28,5 +32,47 @@ func TestParseYearInput(t *testing.T) {
 				t.Fatalf("parseYearInput(%q) year = %d, want %d", tc.input, year, tc.wantYear)
 			}
 		})
+	}
+}
+
+func TestYearComboEntryValidator(t *testing.T) {
+	test.NewApp()
+
+	entry := newYearComboEntry([]string{"2026"}, func() string { return "2026" })
+
+	entry.SetText("2026")
+	if err := entry.Validate(); err != nil {
+		t.Fatalf("Validate() with a valid 4-digit year = %v, want nil", err)
+	}
+
+	entry.SetText("202")
+	if err := entry.Validate(); err == nil {
+		t.Fatalf("Validate() with an incomplete year = nil, want an error")
+	}
+}
+
+func TestYearComboEntryFocusLostRevertsInvalidInput(t *testing.T) {
+	test.NewApp()
+
+	entry := newYearComboEntry([]string{"2026"}, func() string { return "2026" })
+
+	entry.SetText("202")
+	entry.FocusLost()
+
+	if entry.Text != "2026" {
+		t.Fatalf("after FocusLost() with incomplete input, Text = %q, want %q (reverted)", entry.Text, "2026")
+	}
+}
+
+func TestYearComboEntryFocusLostKeepsValidInput(t *testing.T) {
+	test.NewApp()
+
+	entry := newYearComboEntry([]string{"2026"}, func() string { return "2026" })
+
+	entry.SetText("1998")
+	entry.FocusLost()
+
+	if entry.Text != "1998" {
+		t.Fatalf("after FocusLost() with a valid year, Text = %q, want %q (unchanged)", entry.Text, "1998")
 	}
 }

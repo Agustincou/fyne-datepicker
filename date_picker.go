@@ -238,6 +238,43 @@ func newSelectEntry(options []string) *selectEntry {
 	return e
 }
 
+// yearComboEntry adds year-specific guardrails on top of selectEntry: a
+// Validator that flags (red outline, via Fyne's own validation display —
+// Entry.validate() runs on every keystroke regardless of
+// AlwaysShowValidationError, which only controls whether the indicator shows
+// before the field has been touched) any content that isn't yet a valid
+// 4-digit year, and a revert-on-blur that snaps the text back to the last
+// valid year if focus is lost while the field is incomplete or malformed —
+// so a stray/partial edit can never silently diverge from what the calendar
+// is actually showing (feedback del usuario, 2026-07-23).
+type yearComboEntry struct {
+	selectEntry
+	currentYear func() string
+}
+
+func newYearComboEntry(options []string, currentYear func() string) *yearComboEntry {
+	e := &yearComboEntry{currentYear: currentYear}
+	e.ExtendBaseWidget(e)
+	e.SetOptions(options)
+	e.Validator = func(s string) error {
+		if _, ok := parseYearInput(s); !ok {
+			return fmt.Errorf("el año debe tener exactamente 4 dígitos")
+		}
+
+		return nil
+	}
+
+	return e
+}
+
+func (e *yearComboEntry) FocusLost() {
+	e.selectEntry.FocusLost()
+
+	if _, ok := parseYearInput(e.Text); !ok {
+		e.SetText(e.currentYear())
+	}
+}
+
 func (e *selectEntry) MinSize() fyne.Size {
 	o := e.SelectEntry.MinSize()
 	x := widget.NewLabel("").MinSize()
@@ -327,8 +364,19 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 	for n := when.Year() + 10; n >= when.Year()-100; n-- {
 		years = append(years, fmt.Sprintf("%d", n))
 	}
-	yearEntry := newSelectEntry(years)
+	yearEntry := newYearComboEntry(years, func() string {
+		return fmt.Sprintf("%d", when.Year())
+	})
 	yearEntry.OnChanged = func(selected string) {
+		// More than 4 digits can only be a typo (or a pasted value) — cut it
+		// back to what was typed first instead of leaving it dangling as
+		// dead input that no `ok` branch below will ever accept.
+		if len(selected) > 4 {
+			yearEntry.SetText(selected[:4])
+
+			return
+		}
+
 		year, ok := parseYearInput(selected)
 		if !ok {
 			return
