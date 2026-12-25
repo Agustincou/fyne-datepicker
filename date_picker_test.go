@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
+	"fyne.io/fyne/v2/lang"
 	"fyne.io/fyne/v2/test"
 	"fyne.io/fyne/v2/widget"
 )
@@ -335,5 +337,45 @@ func TestNewDateTimePickerRejectsOutOfRangeHourAndMinute(t *testing.T) {
 			"captured time = %s, want the unchanged initial hour=10 minute=20",
 			captured.Format("15:04"),
 		)
+	}
+}
+
+func TestNewDateTimePickerUsesTranslatedTimeAndNow(t *testing.T) {
+	test.NewApp()
+
+	translations := `{"datepicker.time": "Hora", "datepicker.now": "Ahora", "datepicker.month.march": "marzo"}`
+	if err := lang.AddTranslationsForLocale([]byte(translations), lang.SystemLocale()); err != nil {
+		t.Fatal(err)
+	}
+
+	picker := NewDateTimePicker(time.Now(), time.Monday, func(time.Time, bool) {})
+
+	window := test.NewWindow(picker)
+	defer window.Close()
+
+	found := map[string]bool{}
+
+	for _, object := range test.LaidOutObjects(picker) {
+		switch typed := object.(type) {
+		case *widget.Button:
+			found[typed.Text] = true
+		case *canvas.Text:
+			found[typed.Text] = true
+		}
+	}
+
+	for _, want := range []string{"Hora", "Ahora"} {
+		if !found[want] {
+			t.Errorf("%q is not shown; found %v", want, found)
+		}
+	}
+
+	// Changing the date from the widget keeps the month translated.
+	picker.updateSelects(time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC))
+
+	for _, object := range test.LaidOutObjects(picker) {
+		if combo, ok := object.(*widget.Select); ok && combo.Selected != "marzo" {
+			t.Errorf("month = %q, want %q", combo.Selected, "marzo")
+		}
 	}
 }

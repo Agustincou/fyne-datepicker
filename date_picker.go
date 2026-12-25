@@ -486,7 +486,7 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 
 	dtp.updateSelects = func(t time.Time) {
 		// directly assign instead of setter methods to avoid multiple updates
-		monthSelect.Selected = t.Month().String()
+		monthSelect.Selected = dtp.strings.months[t.Month()-1]
 		monthSelect.Refresh()
 		yearEntry.SetText(fmt.Sprintf("%d", t.Year()))
 
@@ -566,7 +566,7 @@ func NewDateTimePicker(when time.Time, weekStart time.Weekday, fn func(time.Time
 
 	controlButtons := container.New(
 		layout.NewHBoxLayout(),
-		widget.NewButton("Now", func() {
+		widget.NewButton(dtp.strings.now, func() {
 			dtp.when = time.Now()
 
 			hourInput.SetText(dtp.when.Format("15"))
@@ -630,7 +630,7 @@ func NewDateTimePicker(when time.Time, weekStart time.Weekday, fn func(time.Time
 	}
 
 	timeForm := widget.NewForm(
-		widget.NewFormItem("Time",
+		widget.NewFormItem(dtp.strings.time,
 			container.NewHBox(hourInput, widget.NewLabel(":"), minuteInput),
 		),
 	)
