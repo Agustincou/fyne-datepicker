@@ -379,3 +379,44 @@ func TestNewDateTimePickerUsesTranslatedTimeAndNow(t *testing.T) {
 		}
 	}
 }
+
+// Picking a day keeps the time already typed: the buttons were drawn with the previous one.
+func TestNewDateTimePickerKeepsTheTypedTimeWhenPickingADay(t *testing.T) {
+	test.NewApp()
+
+	// July 2026 starts on a Wednesday: the grid also shows the 29th of June and the 1st of August.
+	initial := time.Date(2026, time.July, 23, 18, 30, 45, 7, time.UTC)
+
+	for _, tc := range []struct {
+		name, button string
+		want         time.Time
+	}{
+		{"this month", "27", time.Date(2026, time.July, 27, 9, 0, 0, 0, time.UTC)},
+		{"previous month", "29", time.Date(2026, time.June, 29, 9, 0, 0, 0, time.UTC)},
+		{"next month", "1", time.Date(2026, time.August, 1, 9, 0, 0, 0, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var picked time.Time
+
+			picker := NewDateTimePicker(initial, time.Monday, func(when time.Time, _ bool) { picked = when })
+
+			hourInput, minuteInput := findTimeInputs(t, picker)
+			hourInput.SetText("09")
+			minuteInput.SetText("00")
+
+			for _, object := range test.LaidOutObjects(picker) {
+				if button, ok := object.(*widget.Button); ok && button.Text == tc.button {
+					test.Tap(button)
+
+					break
+				}
+			}
+
+			picker.OnActioned(true)
+
+			if !picked.Equal(tc.want) {
+				t.Errorf("picked = %s, want %s", picked, tc.want)
+			}
+		})
+	}
+}

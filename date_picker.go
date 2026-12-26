@@ -435,8 +435,19 @@ func NewDatePicker(when time.Time, weekStart time.Weekday, fn func(time.Time, bo
 
 	grid := container.New(layout.NewGridLayoutWithColumns(7))
 
+	// Only the date comes from the calendar: its buttons hold the time from when they were drawn,
+	// and it may have been typed since.
 	updateWhen := func(t time.Time) {
-		dtp.when = t
+		dtp.when = time.Date(
+			t.Year(),
+			t.Month(),
+			t.Day(),
+			dtp.when.Hour(),
+			dtp.when.Minute(),
+			dtp.when.Second(),
+			dtp.when.Nanosecond(),
+			dtp.when.Location(),
+		)
 	}
 
 	monthSelect := widget.NewSelect(dtp.strings.months, func(selected string) {
